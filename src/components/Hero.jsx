@@ -1,52 +1,83 @@
-import gsap from 'gsap';
-import { useGSAP } from '@gsap/react';
-import { heroVideo, smallHeroVideo } from '../utils';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
+import { heroVideo, smallHeroVideo } from "../utils";
+import { prefersReducedMotion } from "../utils/animations";
+import SmartVideo from "./SmartVideo";
 
 const Hero = () => {
-  const [videoSrc, setVideoSrc] = useState(window.innerWidth < 760 ? smallHeroVideo : heroVideo)
-
-  const handleVideoSrcSet = () => {
-    if(window.innerWidth < 760) {
-      setVideoSrc(smallHeroVideo)
-    } else {
-      setVideoSrc(heroVideo)
-    }
-  }
+  const sectionRef = useRef(null);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(max-width: 759px)").matches
+      : false
+  );
 
   useEffect(() => {
-    window.addEventListener('resize', handleVideoSrcSet);
+    const mq = window.matchMedia("(max-width: 759px)");
+    const handleChange = (e) => setIsMobile(e.matches);
+    mq.addEventListener("change", handleChange);
+    return () => mq.removeEventListener("change", handleChange);
+  }, []);
 
-    return () => {
-      window.removeEventListener('resize', handleVideoSrcSet)
-    }
-  }, [])
+  useGSAP(
+    () => {
+      if (prefersReducedMotion()) {
+        gsap.set(["#hero-title", "#hero-cta"], { opacity: 1, y: 0 });
+        return;
+      }
+      gsap.to("#hero-title", {
+        opacity: 1,
+        duration: 0.9,
+        delay: 0.25,
+        ease: "power3.out",
+      });
+      gsap.to("#hero-cta", {
+        opacity: 1,
+        y: 0,
+        duration: 0.9,
+        delay: 0.45,
+        ease: "power3.out",
+      });
+    },
+    { scope: sectionRef }
+  );
 
-  useGSAP(() => {
-    gsap.to('#hero', { opacity: 1, delay: 2 })
-    gsap.to('#cta', { opacity: 1, y: -50, delay: 2 })
-  }, [])
+  const videoSrc = isMobile ? smallHeroVideo : heroVideo;
 
   return (
-    <section className="w-full nav-height bg-black relative">
-      <div className="h-5/6 w-full flex-center flex-col">
-        <p id="hero" className="hero-title">iPhone 15 Pro</p>
-        <div className="md:w-10/12 w-9/12">
-          <video className="pointer-events-none" autoPlay muted playsInline={true} loop key={videoSrc}>
-            <source src={videoSrc} type="video/mp4" />
-          </video>
+    <section
+      ref={sectionRef}
+      className="w-full nav-height bg-black relative flex flex-col justify-between py-10 sm:py-14 px-5"
+    >
+      <div className="flex-1 w-full flex-center flex-col screen-max-width">
+        <h1 id="hero-title" className="hero-title mb-6 sm:mb-8">
+          iPhone 15 Pro
+        </h1>
+        <div className="w-full max-w-[1040px] flex-center">
+          <SmartVideo
+            key={videoSrc}
+            src={videoSrc}
+            eager
+            loop
+            className="w-full max-h-[56dvh] object-contain pointer-events-none"
+          />
         </div>
       </div>
 
       <div
-        id="cta"
-        className="flex flex-col items-center opacity-0 translate-y-20"
+        id="hero-cta"
+        className="flex flex-col items-center gap-3 opacity-0 translate-y-6 mt-6"
       >
-        <a href="#highlights" className="btn">Buy</a>
-        <p className="font-normal text-xl">From $199/month or $999</p>
+        <a href="#design" className="btn">
+          Buy
+        </a>
+        <p className="font-normal text-base sm:text-lg text-gray-200">
+          From $199/month or $999
+        </p>
       </div>
     </section>
-  )
-}
+  );
+};
 
-export default Hero
+export default Hero;

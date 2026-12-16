@@ -1,42 +1,27 @@
-import gsap from "gsap"
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 
-import { ScrollTrigger } from "gsap/all"
 gsap.registerPlugin(ScrollTrigger);
 
-export const animateWithGsap = (target, animationProps, scrollProps) => {
+export const prefersReducedMotion = () =>
+  typeof window !== "undefined" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+export const animateWithGsap = (target, animationProps, scrollProps = {}) => {
+  if (prefersReducedMotion()) {
+    gsap.set(target, { opacity: 1, y: 0, x: 0, scale: 1 });
+    return;
+  }
+
   gsap.to(target, {
+    duration: 0.9,
+    ease: "power3.out",
     ...animationProps,
     scrollTrigger: {
       trigger: target,
-      toggleActions: 'restart reverse restart reverse',
-      start: 'top 85%',
+      start: "top 86%",
+      once: true,
       ...scrollProps,
-    }
-  })
-}
-
-export const animateWithGsapTimeline = (timeline, rotationRef, rotationState, firstTarget, secondTarget, animationProps) => {
-  timeline.to(rotationRef.current.rotation, {
-    y: rotationState,
-    duration: 1,
-    ease: 'power2.inOut'
-  })
-
-  timeline.to(
-    firstTarget,
-    {
-      ...animationProps,
-      ease: 'power2.inOut'
     },
-    '<'
-  )
-
-  timeline.to(
-    secondTarget,
-    {
-      ...animationProps,
-      ease: 'power2.inOut'
-    },
-    '<'
-  )
-}
+  });
+};

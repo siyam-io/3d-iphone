@@ -1,234 +1,224 @@
-import gsap from "gsap";
-import { useGSAP } from "@gsap/react";
-import { ScrollTrigger } from "gsap/all";
-gsap.registerPlugin(ScrollTrigger);
-import { useEffect, useRef, useState } from "react";
-
-import { hightlightsSlides } from "../constants";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { highlightsSlides } from "../constants";
 import { pauseImg, playImg, replayImg } from "../utils";
+import { prefersReducedMotion } from "../utils/animations";
 
 const VideoCarousel = () => {
-  const videoRef = useRef([]);
-  const videoSpanRef = useRef([]);
-  const videoDivRef = useRef([]);
+  const containerRef = useRef(null);
+  const videoRefs = useRef([]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isCompleted, setIsCompleted] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [inView, setInView] = useState(false);
+  const [loadedSlides, setLoadedSlides] = useState(() => new Set());
 
-  // video and indicator
-  const [video, setVideo] = useState({
-    isEnd: false,
-    startPlay: false,
-    videoId: 0,
-    isLastVideo: false,
-    isPlaying: false,
-  });
-
-  const [loadedData, setLoadedData] = useState([]);
-  const { isEnd, isLastVideo, startPlay, videoId, isPlaying } = video;
-
-  useGSAP(() => {
-    // slider animation to move the video out of the screen and bring the next video in
-    gsap.to("#slider", {
-      transform: `translateX(${-100 * videoId}%)`,
-      duration: 2,
-      ease: "power2.inOut", // show visualizer https://gsap.com/docs/v3/Eases
-    });
-
-    // video animation to play the video when it is in the view
-    gsap.to("#video", {
-      scrollTrigger: {
-        trigger: "#video",
-        toggleActions: "restart none none none",
-      },
-      onComplete: () => {
-        setVideo((pre) => ({
-          ...pre,
-          startPlay: true,
-          isPlaying: true,
-        }));
-      },
-    });
-  }, [isEnd, videoId]);
-
+  // Observe carousel viewport visibility — only download & play when scrolled into view
   useEffect(() => {
-    let currentProgress = 0;
-    let span = videoSpanRef.current;
+    const el = containerRef.current;
+    if (!el) return;
 
-    if (span[videoId]) {
-      // animation to move the indicator
-      let anim = gsap.to(span[videoId], {
-        onUpdate: () => {
-          // get the progress of the video
-          const progress = Math.ceil(anim.progress() * 100);
+    const loadObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setLoadedSlides((prev) => {
+            const next = new Set(prev);
+            next.add(0);
+            next.add(1);
+            return next;
+          });
+          loadObserver.disconnect();
+        }
+      },
+      { rootMargin: "250px 0px" }
+    );
 
-          if (progress != currentProgress) {
-            currentProgress = progress;
+    const viewObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = Boolean(entries[0]?.isIntersecting);
+        setInView(visible);
+        if (visible && !prefersReducedMotion()) {
+          setIsPlaying(true);
+        } else if (!visible) {
+          setIsPlaying(false);
+        }
+      },
+      { threshold: 0.25 }
+    );
 
-            // set the width of the progress bar
-            gsap.to(videoDivRef.current[videoId], {
-              width:
-                window.innerWidth < 760
-                  ? "10vw" // mobile
-                  : window.innerWidth < 1200
-                  ? "10vw" // tablet
-                  : "4vw", // laptop
-            });
+    loadObserver.observe(el);
+    viewObserver.observe(el);
+    return () => {
+      loadObserver.disconnect();
+      viewObserver.disconnect();
+    };
+  }, []);
 
-            // set the background color of the progress bar
-            gsap.to(span[videoId], {
-              width: `${currentProgress}%`,
-              backgroundColor: "white",
-            });
-          }
-        },
-
-        // when the video is ended, replace the progress bar with the indicator and change the background color
-        onComplete: () => {
-          if (isPlaying) {
-            gsap.to(videoDivRef.current[videoId], {
-              width: "12px",
-            });
-            gsap.to(span[videoId], {
-              backgroundColor: "#afafaf",
-            });
-          }
-        },
-      });
-
-      if (videoId == 0) {
-        anim.restart();
-      }
-
-      // update the progress bar
-      const animUpdate = () => {
-        anim.progress(
-          videoRef.current[videoId].currentTime /
-            hightlightsSlides[videoId].videoDuration
-        );
-      };
-
-      if (isPlaying) {
-        // ticker to update the progress bar
-        gsap.ticker.add(animUpdate);
-      } else {
-        // remove the ticker when the video is paused (progress bar is stopped)
-        gsap.ticker.remove(animUpdate);
-      }
-    }
-  }, [videoId, startPlay]);
-
+  // Preload active slide + next slide lazily as user advances
   useEffect(() => {
-    if (loadedData.length > 3) {
-      if (!isPlaying) {
-        videoRef.current[videoId].pause();
+    if (loadedSlides.size === 0) return;
+    setLoadedSlides((prev) => {
+      const nextIndex = (activeIndex + 1) % highlightsSlides.length;
+      if (prev.has(activeIndex) && prev.has(nextIndex)) return prev;
+      const next = new Set(prev);
+      next.add(activeIndex);
+      next.add(nextIndex);
+      return next;
+    });
+  }, [activeIndex, loadedSlides.size]);
+
+  // Sync HTML5 video play/pause cleanly with zero GSAP ticker leaks
+  useEffect(() => {
+    videoRefs.current.forEach((vid, idx) => {
+      if (!vid) return;
+      if (idx === activeIndex && isPlaying && inView && !isCompleted) {
+        vid.play().catch(() => {});
       } else {
-        startPlay && videoRef.current[videoId].play();
+        vid.pause();
+        if (idx !== activeIndex && vid.currentTime > 0) {
+          vid.currentTime = 0;
+        }
       }
+    });
+  }, [activeIndex, isPlaying, inView, isCompleted, loadedSlides]);
+
+  const handleSelectSlide = useCallback((idx) => {
+    setLoadedSlides((prev) => {
+      const next = new Set(prev);
+      next.add(idx);
+      next.add((idx + 1) % highlightsSlides.length);
+      return next;
+    });
+    const vid = videoRefs.current[idx];
+    if (vid) vid.currentTime = 0;
+    setActiveIndex(idx);
+    setProgress(0);
+    setIsCompleted(false);
+    setIsPlaying(true);
+  }, []);
+
+  const handleEnded = useCallback((idx) => {
+    if (idx < highlightsSlides.length - 1) {
+      setActiveIndex(idx + 1);
+      setProgress(0);
+    } else {
+      setProgress(100);
+      setIsCompleted(true);
+      setIsPlaying(false);
     }
-  }, [startPlay, videoId, isPlaying, loadedData]);
+  }, []);
 
-  // vd id is the id for every video until id becomes number 3
-  const handleProcess = (type, i) => {
-    switch (type) {
-      case "video-end":
-        setVideo((pre) => ({ ...pre, isEnd: true, videoId: i + 1 }));
-        break;
-
-      case "video-last":
-        setVideo((pre) => ({ ...pre, videoId: 0, isLastVideo: false, isPlaying: true }));
-        break;
-
-      case "video-reset":
-        setVideo((pre) => ({ ...pre, videoId: 0, isLastVideo: false }));
-        break;
-
-      case "pause":
-        setVideo((pre) => ({ ...pre, isPlaying: !pre.isPlaying }));
-        break;
-
-      case "play":
-        setVideo((pre) => ({ ...pre, isPlaying: !pre.isPlaying }));
-        break;
-
-      default:
-        return video;
+  const handleTimeUpdate = useCallback((idx, e) => {
+    if (idx !== activeIndex) return;
+    const vid = e.currentTarget;
+    const duration = vid.duration || highlightsSlides[idx].videoDuration;
+    if (duration > 0) {
+      setProgress(Math.min(100, (vid.currentTime / duration) * 100));
     }
+  }, [activeIndex]);
+
+  const handleTogglePlay = () => {
+    if (isCompleted) {
+      handleSelectSlide(0);
+      return;
+    }
+    setIsPlaying((prev) => !prev);
   };
 
-  const handleLoadedMetaData = (i, e) => setLoadedData((pre) => [...pre, e]);
-
   return (
-    <>
-      <div className="flex items-center">
-        {hightlightsSlides.map((list, i) => (
-          <div key={list.id} id="slider" className="sm:pr-20 pr-10">
-            <div className="video-carousel_container">
-              <div className="w-full h-full flex-center rounded-3xl overflow-hidden bg-black">
+    <div ref={containerRef} className="w-full">
+      {/* Viewport slider */}
+      <div className="overflow-hidden rounded-3xl">
+        <div
+          className="flex transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{ transform: `translate3d(-${activeIndex * 100}%, 0, 0)` }}
+        >
+          {highlightsSlides.map((slide, idx) => {
+            const shouldLoad = loadedSlides.has(idx);
+            return (
+              <div
+                key={slide.id}
+                className="w-full flex-shrink-0 relative aspect-[16/10] sm:aspect-[16/9] max-h-[68vh] bg-black rounded-3xl overflow-hidden"
+              >
                 <video
-                  id="video"
-                  playsInline={true}
-                  className={`${
-                    list.id === 2 && "translate-x-44"
-                  } pointer-events-none`}
-                  preload="auto"
+                  ref={(el) => {
+                    videoRefs.current[idx] = el;
+                  }}
+                  src={shouldLoad ? slide.video : undefined}
                   muted
-                  autoPlay
-                  ref={(el) => (videoRef.current[i] = el)}
-                  onEnded={() =>
-                    i !== 3
-                      ? handleProcess("video-end", i)
-                      : handleProcess("video-last")
-                  }
-                  onPlay={() =>
-                    setVideo((pre) => ({ ...pre, isPlaying: true }))
-                  }
-                  onLoadedMetadata={(e) => handleLoadedMetaData(i, e)}
-                >
-                  <source src={list.video} type="video/mp4" />
-                </video>
-              </div>
+                  playsInline
+                  preload={idx === activeIndex ? "auto" : "metadata"}
+                  onEnded={() => handleEnded(idx)}
+                  onTimeUpdate={(e) => handleTimeUpdate(idx, e)}
+                  className="w-full h-full object-cover object-center pointer-events-none"
+                />
 
-              <div className="absolute top-12 left-[5%] z-10">
-                {list.textLists.map((text, i) => (
-                  <p key={i} className="md:text-2xl text-xl font-medium">
-                    {text}
-                  </p>
-                ))}
+                {/* Top gradient for legible Apple typography */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/70 via-black/30 to-transparent" />
+
+                <div className="absolute top-6 left-6 sm:top-10 sm:left-10 z-10 max-w-lg pr-6">
+                  {slide.textLists.map((text) => (
+                    <p
+                      key={text}
+                      className="text-lg sm:text-2xl md:text-3xl font-semibold tracking-tight text-white leading-snug"
+                    >
+                      {text}
+                    </p>
+                  ))}
+                </div>
               </div>
-            </div>
-          </div>
-        ))}
+            );
+          })}
+        </div>
       </div>
 
-      <div className="relative flex-center mt-10">
-        <div className="flex-center py-5 px-7 bg-gray-300 backdrop-blur rounded-full">
-          {videoRef.current.map((_, i) => (
-            <span
-              key={i}
-              className="mx-2 w-3 h-3 bg-gray-200 rounded-full relative cursor-pointer"
-              ref={(el) => (videoDivRef.current[i] = el)}
-            >
-              <span
-                className="absolute h-full w-full rounded-full"
-                ref={(el) => (videoSpanRef.current[i] = el)}
-              />
-            </span>
-          ))}
+      {/* Controls: clickable progress pills + play/pause/replay */}
+      <div className="relative flex-center mt-8">
+        <div
+          className="flex-center gap-3 py-4 px-6 bg-gray-300/90 backdrop-blur-md border border-white/10 rounded-full"
+          role="tablist"
+          aria-label="Highlight slides"
+        >
+          {highlightsSlides.map((slide, idx) => {
+            const isActive = idx === activeIndex;
+            return (
+              <button
+                key={slide.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                aria-label={`Go to highlight ${idx + 1}: ${slide.textLists[0]}`}
+                onClick={() => handleSelectSlide(idx)}
+                className={`relative h-2.5 rounded-full bg-white/30 overflow-hidden transition-all duration-300 ${
+                  isActive ? "w-12 sm:w-14" : "w-2.5 hover:bg-white/60"
+                }`}
+              >
+                {isActive && (
+                  <span
+                    className="absolute inset-y-0 left-0 bg-white rounded-full transition-[width] duration-100 ease-linear"
+                    style={{ width: `${progress}%` }}
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        <button className="control-btn">
+        <button
+          type="button"
+          onClick={handleTogglePlay}
+          aria-label={isCompleted ? "Replay highlights" : isPlaying ? "Pause video" : "Play video"}
+          className="control-btn"
+        >
           <img
-            src={isLastVideo ? replayImg : !isPlaying ? playImg : pauseImg}
-            alt={isLastVideo ? "replay" : !isPlaying ? "play" : "pause"}
-            onClick={
-              isLastVideo
-                ? () => handleProcess("video-reset")
-                : !isPlaying
-                ? () => handleProcess("play")
-                : () => handleProcess("pause")
-            }
+            src={isCompleted ? replayImg : !isPlaying ? playImg : pauseImg}
+            alt=""
+            width={18}
+            height={18}
           />
         </button>
       </div>
-    </>
+    </div>
   );
 };
 
